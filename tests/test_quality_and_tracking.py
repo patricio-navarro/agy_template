@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -633,6 +632,34 @@ class TestQualityAndTracking(unittest.TestCase):
 
             map_file = tmp_path / "mapping.json"
             map_file.write_text(json.dumps({"TASK-001": "ORD-10"}), encoding="utf-8")
+
+            # If agy-init re-init fails, tickets/ must be preserved on disk
+            bad_init = tmp_path / "bad-agy-init"
+            bad_init.write_text("#!/usr/bin/env bash\necho 'simulated init failure' >&2\nexit 1\n", encoding="utf-8")
+            bad_init.chmod(0o755)
+            fail_mig = subprocess.run(
+                [
+                    sys.executable,
+                    str(j_tracker),
+                    "migrate",
+                    "--to",
+                    "jira",
+                    "--jira-key",
+                    "ORD",
+                    "--mapping-file",
+                    str(map_file),
+                    "--agy-init",
+                    str(bad_init),
+                    "--yes",
+                ],
+                cwd=jira_repo,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(fail_mig.returncode, 0)
+            self.assertTrue((jira_repo / "tickets").is_dir())
+
             j_mig = json.loads(
                 subprocess.run(
                     [

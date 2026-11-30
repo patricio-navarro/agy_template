@@ -12,7 +12,6 @@ import re
 import shutil
 import subprocess
 import sys
-import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -784,8 +783,6 @@ def migrate_tickets(
             "Linear direct migration requires --export-only + Linear MCP creation + --mapping-file."
         )
 
-    shutil.rmtree(workspace_root / tickets_dir)
-
     init_bin: Path | None = None
     if not no_reinit and not _is_template_checkout(workspace_root):
         if agy_init_path:
@@ -804,6 +801,8 @@ def migrate_tickets(
         reinit_used = True
     else:
         _update_tracker_configs_in_place(workspace_root, target, params)
+
+    shutil.rmtree(workspace_root / tickets_dir)
 
     closed = [migrated[t["id"]] for t in tickets if t.get("status") == "done"]
     open_ids = [migrated[t["id"]] for t in tickets if t.get("status") != "done"]
