@@ -5,6 +5,11 @@
         "type": "command",
         "command": "python3 ./hooks/bootstrap_detector.py",
         "timeout": 10
+      },
+      {
+        "type": "command",
+        "command": "python3 ./hooks/session_context.py",
+        "timeout": 10
       }
     ]
   },
@@ -39,6 +44,29 @@
             "timeout": 10
           }
         ]
+      }
+    ]
+  },
+  "post-tool-tracker": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/post_tool_tracker.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "post-turn-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/post_turn_gate.py",
+        "timeout": 120
       }
     ]
   }

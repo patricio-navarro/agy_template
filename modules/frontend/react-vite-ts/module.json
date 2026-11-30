@@ -8,6 +8,21 @@
     "npx vitest run --reporter=dot",
     "npm run build"
   ],
+  "post_dev_checks": [
+    {
+      "id": "node-fast-quality",
+      "dedupe_key": "node-fast-quality",
+      "name": "Node.js Type Check, Lint & Unit Tests",
+      "guard_files": ["package.json"],
+      "extensions": [".ts", ".tsx", ".js", ".jsx", ".css", ".html"],
+      "timeout": 60,
+      "commands": [
+        "if [ -f tsconfig.json ] && [ -x node_modules/.bin/tsc ]; then npx --no-install tsc --noEmit; fi",
+        "if [ -d node_modules ]; then npm run lint --if-present; fi",
+        "if [ -x node_modules/.bin/vitest ]; then npx --no-install vitest run --reporter=dot; elif [ -d node_modules ]; then npm test --if-present; fi"
+      ]
+    }
+  ],
   "evaluators": [
     {
       "name": "Frontend State, Hooks & Client Services Evaluator",

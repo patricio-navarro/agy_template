@@ -83,6 +83,7 @@ class TestAgyTemplate(unittest.TestCase):
                 "supabase",
                 "alloydb",
                 "gcp-cloudrun",
+                "markdown",
                 "github-issues",
                 "jira",
                 "linear",
@@ -151,6 +152,11 @@ class TestAgyTemplate(unittest.TestCase):
                 "scripts/deploy.sh",
                 "scripts/provision.sh",
                 "scripts/lib-firebase.sh",
+                ".agents/hooks/tracker_cli.py",
+                ".agents/hooks/session_context.py",
+                ".agents/hooks/post_tool_tracker.py",
+                ".agents/hooks/post_turn_gate.py",
+                ".agents/hooks/quality_gate.json",
                 ".agy-manifest.json",
                 "AGENTS.md",
             ]:
@@ -279,6 +285,27 @@ class TestAgyTemplate(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(commit_ok.returncode, 0, msg=commit_ok.stderr + commit_ok.stdout)
+
+            # Verify github-issues commit-msg requires issue reference on feat/fix/refactor
+            subprocess.run(["git", "-C", str(repo), "checkout", "-b", "feature/issue-7-auth"], check=True, capture_output=True)
+            (repo / "src_file.txt").write_text("x\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "src_file.txt"], check=True, capture_output=True)
+            bad_gh = subprocess.run(
+                ["git", "-C", str(repo), "commit", "-m", "feat: missing issue number"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(bad_gh.returncode, 0)
+            good_gh = subprocess.run(
+                ["git", "-C", str(repo), "commit", "-m", "feat(#7): add auth flow"],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(good_gh.returncode, 0, msg=good_gh.stderr + good_gh.stdout)
 
     def test_minimal_fastapi_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -33,7 +33,7 @@
       "label": "Issue Tracker",
       "description": "Single source of truth for epics, tickets, and commit linkage.",
       "selection": "single_required",
-      "default": "github-issues"
+      "default": "markdown"
     },
     {
       "id": "git-hosting",

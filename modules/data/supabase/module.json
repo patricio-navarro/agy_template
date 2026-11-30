@@ -8,6 +8,19 @@
     "supabase db reset  # replay migrations cleanly and verify idempotent schema and RLS baseline",
     "supabase test db  # run pgTAP Row-Level Security and database policy tests"
   ],
+  "post_dev_checks": [
+    {
+      "id": "supabase-rls-fast",
+      "dedupe_key": "supabase-rls-fast",
+      "name": "Supabase Migration RLS Sanity Check",
+      "guard_files": ["supabase/config.toml"],
+      "extensions": [".sql"],
+      "timeout": 15,
+      "commands": [
+        "python3 -c \"import pathlib, re, sys; bad=[str(p) for p in pathlib.Path('supabase/migrations').glob('*.sql') if re.search(r'CREATE\\s+TABLE', p.read_text(), re.I) and not re.search(r'ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY', p.read_text(), re.I)]; sys.exit('Missing ENABLE ROW LEVEL SECURITY in: '+', '.join(bad) if bad else 0)\""
+      ]
+    }
+  ],
   "evaluators": [
     {
       "name": "Supabase Auth & PostgreSQL RLS Security Evaluator",

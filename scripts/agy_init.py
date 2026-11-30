@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as dt
 import importlib.util
 import json
@@ -30,6 +31,15 @@ CORE_GITIGNORE_BASE = (
     ".env",
     ".env.*",
     "!.env.example",
+    ".agents/.state/",
+)
+
+CORE_HOOK_SCRIPTS = (
+    "tracker_cli.py",
+    "session_context.py",
+    "pre_tool_guard.py",
+    "post_tool_tracker.py",
+    "post_turn_gate.py",
 )
 
 TEXT_EXTENSIONS = frozenset({
@@ -174,6 +184,7 @@ class StagedAggregation:
     env_example_lines: list[str] = field(default_factory=list)
     dependabot_ecosystems: list[str] = field(default_factory=list)
     ci_jobs_by_key: dict[str, dict[str, Any]] = field(default_factory=dict)
+    post_dev_checks_by_key: dict[str, dict[str, Any]] = field(default_factory=dict)
     renderers: list[Path] = field(default_factory=list)
 
 
@@ -450,6 +461,33 @@ def _validate_module_manifest(cat_id: str, mod: ModuleSpec, errors: list[str]) -
             except re.error as exc:
                 errors.append(f"{manifest_path}: invalid parameter regex: {exc}")
 
+    for regex_key in ("ticket_regex", "branch_ticket_regex"):
+        if mod.raw.get(regex_key):
+            try:
+                sample_pat = PLACEHOLDER_RE.sub("KEY", str(mod.raw[regex_key]))
+                re.compile(sample_pat)
+            except re.error as exc:
+                errors.append(f"{manifest_path}: invalid regex in '{regex_key}': {exc}")
+
+    post_dev_checks = mod.raw.get("post_dev_checks")
+    if post_dev_checks is not None:
+        if not isinstance(post_dev_checks, list):
+            errors.append(f"{manifest_path}: 'post_dev_checks' must be a list")
+        else:
+            for idx, chk in enumerate(post_dev_checks):
+                if not isinstance(chk, dict):
+                    errors.append(f"{manifest_path}: post_dev_checks[{idx}] must be an object")
+                    continue
+                if not chk.get("id") or not chk.get("name"):
+                    errors.append(f"{manifest_path}: post_dev_checks[{idx}] missing 'id' or 'name'")
+                cmds = chk.get("commands")
+                if not isinstance(cmds, list) or not cmds or any(not isinstance(c, str) or not c.strip() for c in cmds):
+                    errors.append(f"{manifest_path}: post_dev_checks[{idx}] 'commands' must be a non-empty list of strings")
+                for list_key in ("guard_files", "extensions"):
+                    val = chk.get(list_key)
+                    if val is not None and (not isinstance(val, list) or any(not isinstance(x, str) for x in val)):
+                        errors.append(f"{manifest_path}: post_dev_checks[{idx}] '{list_key}' must be a list of strings")
+
     guard_file = mod.path / "hooks" / "guard_rules.json"
     if guard_file.is_file():
         validate_guard_rules_file(guard_file, errors)
@@ -520,6 +558,16 @@ def validate_catalog(repo_root: Path = REPO_ROOT) -> list[str]:
             load_json(json_file)
         except Exception as exc:
             errors.append(f"Invalid JSON in {json_file}: {exc}")
+
+    for hook_name in CORE_HOOK_SCRIPTS:
+        hook_path = core_dir / "hooks" / hook_name
+        if not hook_path.is_file():
+            errors.append(f"Missing core hook script: {hook_path}")
+            continue
+        try:
+            ast.parse(hook_path.read_text(encoding="utf-8"), filename=str(hook_path))
+        except SyntaxError as exc:
+            errors.append(f"Python syntax error in {hook_path}: {exc}")
 
     shell_targets = list((core_dir / "githooks").glob("*")) + list(modules_dir.glob("**/*.sh"))
     for sh_path in shell_targets:
@@ -851,16 +899,43 @@ def _build_replacements(
     }
 
 
+def _build_tracker_gate_config(
+    selected_modules: Sequence[ModuleSpec],
+    resolved_params: Mapping[str, str],
+    replacements: Mapping[str, str],
+) -> dict[str, Any]:
+    tracker_mod = next((mod for mod in selected_modules if mod.category == "issue-tracker"), None)
+    tracker_id = tracker_mod.id if tracker_mod else "markdown"
+    raw = tracker_mod.raw if tracker_mod else {}
+    return {
+        "id": tracker_id,
+        "ticket_regex": substitute_placeholders(str(raw.get("ticket_regex") or r"\bTASK-[0-9]+\b"), replacements),
+        "branch_ticket_regex": substitute_placeholders(
+            str(raw.get("branch_ticket_regex") or r"(?:^|[/_-])(TASK-[0-9]+)(?:[/_-]|$)"),
+            replacements,
+        ),
+        "branch_convention": replacements["BRANCH_CONVENTION"],
+        "pr_ticket_syntax": replacements["PR_TICKET_SYNTAX"],
+        "tickets_dir": "tickets",
+        "params": {
+            p.name: resolved_params[p.name]
+            for p in (tracker_mod.parameters if tracker_mod else ())
+            if p.name in resolved_params
+        },
+    }
+
+
 def _stage_core_layer(stage_dir: Path, core_dir: Path, replacements: Mapping[str, str]) -> list[dict[str, Any]]:
     copy_with_substitutions(core_dir / "skills", stage_dir / ".agents" / "skills", replacements)
     copy_with_substitutions(core_dir / "githooks", stage_dir / ".githooks", replacements)
     copy_with_substitutions(core_dir / "files", stage_dir, replacements)
 
-    write_text(
-        stage_dir / ".agents" / "hooks" / "pre_tool_guard.py",
-        (core_dir / "hooks" / "pre_tool_guard.py").read_text(encoding="utf-8"),
-        executable=True,
-    )
+    for hook_name in CORE_HOOK_SCRIPTS:
+        write_text(
+            stage_dir / ".agents" / "hooks" / hook_name,
+            (core_dir / "hooks" / hook_name).read_text(encoding="utf-8"),
+            executable=True,
+        )
     write_text(
         stage_dir / ".agents" / "hooks.json",
         (core_dir / "hooks" / "hooks.template.json").read_text(encoding="utf-8"),
@@ -916,6 +991,15 @@ def _stage_module(
 
     for job in mod.raw.get("ci_jobs") or []:
         agg.ci_jobs_by_key.setdefault(job.get("dedupe_key") or job["id"], job)
+
+    for chk in mod.raw.get("post_dev_checks") or []:
+        key = str(chk.get("dedupe_key") or chk["id"])
+        if key not in agg.post_dev_checks_by_key:
+            agg.post_dev_checks_by_key[key] = {
+                **chk,
+                "name": substitute_placeholders(str(chk["name"]), replacements),
+                "commands": [substitute_placeholders(str(c), replacements) for c in chk.get("commands") or []],
+            }
 
     render_py = mod.path / "render.py"
     if render_py.is_file():
@@ -1030,6 +1114,23 @@ def stage_workspace(
     for mod in selected_modules:
         _stage_module(stage_dir, mod, replacements, agg)
 
+    tracker_cfg = _build_tracker_gate_config(selected_modules, resolved_params, replacements)
+    quality_gate = {
+        "schema_version": 1,
+        "mode": "initialized",
+        "tracker": tracker_cfg,
+        "stop_gate": {
+            "max_auto_fix_attempts": 3,
+            "require_tracker_sync": True,
+            "require_doc_impact": True,
+        },
+        "post_dev_checks": list(agg.post_dev_checks_by_key.values()),
+    }
+    write_text(
+        stage_dir / ".agents" / "hooks" / "quality_gate.json",
+        json.dumps(quality_gate, indent=2) + "\n",
+    )
+
     write_text(stage_dir / ".agents" / "hooks" / "guard_rules.json", json.dumps({"command_rules": agg.command_rules}, indent=2) + "\n")
     if agg.mcp_servers:
         write_text(stage_dir / ".agents" / "mcp_config.example.json", json.dumps({"mcpServers": agg.mcp_servers}, indent=2) + "\n")
@@ -1047,6 +1148,7 @@ def stage_workspace(
             "dependabot_ecosystems": agg.dependabot_ecosystems,
             "pr_checklist": agg.pr_checklist,
             "pr_ticket_syntax": replacements["PR_TICKET_SYNTAX"],
+            "pr_ticket_regex": tracker_cfg["ticket_regex"],
             "branch_convention": replacements["BRANCH_CONVENTION"],
         },
         replacements,
@@ -1407,6 +1509,7 @@ def build_arg_parser(catalog: Catalog) -> argparse.ArgumentParser:
         description="Initialize agy_template for your stack and prune unused automations.",
     )
     parser.add_argument("--validate-catalog", action="store_true", help="Validate all modules, skills, hooks, and scripts.")
+    parser.add_argument("--install-template-hooks", action="store_true", help="Configure git core.hooksPath=.githooks for agy_template contributors.")
     parser.add_argument("--list-modules", action="store_true", help="List available categories, modules, and parameters.")
     parser.add_argument("--json", action="store_true", help="Output JSON (used with --list-modules).")
     parser.add_argument("--project-name", help="Human-readable project name (defaults to target directory name).")
@@ -1617,6 +1720,24 @@ def _execute_init(args: argparse.Namespace, catalog: Catalog) -> int:
     return 0
 
 
+def _install_template_hooks(repo_root: Path = REPO_ROOT) -> int:
+    hooks_dir = repo_root / ".githooks"
+    if not hooks_dir.is_dir():
+        raise InitError(f"Missing contributor git hooks directory: {hooks_dir}")
+    if not (repo_root / ".git").exists():
+        raise InitError(f"Not a Git repository: {repo_root}")
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), "config", "core.hooksPath", ".githooks"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise InitError(f"Failed to configure core.hooksPath: {proc.stderr.strip()}")
+    print(f"Configured git core.hooksPath=.githooks for {repo_root}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint for agy-init."""
     try:
@@ -1624,6 +1745,8 @@ def main(argv: list[str] | None = None) -> int:
         args = build_arg_parser(catalog).parse_args(argv)
         if args.validate_catalog:
             return _run_validate_catalog(catalog)
+        if args.install_template_hooks:
+            return _install_template_hooks(REPO_ROOT)
         if args.list_modules:
             return _run_list_modules(catalog, args.json)
         return _execute_init(args, catalog)

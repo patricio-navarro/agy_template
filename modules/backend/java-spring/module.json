@@ -6,6 +6,19 @@
   "verification_commands": [
     "./mvnw test  # Maven projects (or ./gradlew test for Gradle projects)"
   ],
+  "post_dev_checks": [
+    {
+      "id": "java-fast-quality",
+      "dedupe_key": "java-fast-quality",
+      "name": "Java / Spring Boot Compile Check",
+      "guard_files": ["pom.xml", "build.gradle", "build.gradle.kts"],
+      "extensions": [".java", ".kt"],
+      "timeout": 90,
+      "commands": [
+        "if [ -f pom.xml ]; then if [ -x ./mvnw ]; then ./mvnw -B -q test-compile; elif command -v mvn >/dev/null 2>&1; then mvn -B -q test-compile; fi; elif [ -f build.gradle ] || [ -f build.gradle.kts ]; then if [ -x ./gradlew ]; then ./gradlew testClasses --no-daemon -q; elif command -v gradle >/dev/null 2>&1; then gradle testClasses --no-daemon -q; fi; fi"
+      ]
+    }
+  ],
   "evaluators": [
     {
       "name": "Java 21+ / Spring Boot Architecture, Security & Data Evaluator",

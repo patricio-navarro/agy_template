@@ -8,6 +8,21 @@
     "golangci-lint run",
     "go test -race ./..."
   ],
+  "post_dev_checks": [
+    {
+      "id": "go-fast-quality",
+      "dedupe_key": "go-fast-quality",
+      "name": "Go Vet, Lint & Fast Tests",
+      "guard_files": ["go.mod"],
+      "extensions": [".go"],
+      "timeout": 60,
+      "commands": [
+        "if command -v go >/dev/null 2>&1; then go vet ./...; fi",
+        "if command -v golangci-lint >/dev/null 2>&1; then golangci-lint run; fi",
+        "if command -v go >/dev/null 2>&1; then go test ./...; fi"
+      ]
+    }
+  ],
   "evaluators": [
     {
       "name": "Go Service Architecture, Context & Concurrency Evaluator",
