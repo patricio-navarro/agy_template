@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "mode": "template_repo",
+  "tracker": {
+    "id": "github-issues",
+    "ticket_regex": "(#[0-9]+|\\bissue-[0-9]+\\b)",
+    "branch_ticket_regex": "(?:^|[/_-])((?:issue-)?[0-9]+)(?:[/_-]|$)",
+    "branch_convention": "feature/issue-<id>-<short-slug> or fix/issue-<id>-<short-slug>",
+    "pr_ticket_syntax": "Closes #<id>",
+    "tickets_dir": "tickets",
+    "params": {}
+  },
+  "stop_gate": {
+    "max_auto_fix_attempts": 3,
+    "require_tracker_sync": true,
+    "require_doc_impact": true
+  },
+  "post_dev_checks": [
+    {
+      "id": "agy-template-ci",
+      "dedupe_key": "agy-template-ci",
+      "name": "Catalog Validation & Unit Tests",
+      "guard_files": [
+        "agy-init",
+        "scripts/agy_init.py"
+      ],
+      "extensions": [
+        ".py",
+        ".json",
+        ".sh",
+        ".tmpl",
+        ".md"
+      ],
+      "timeout": 150,
+      "commands": [
+        "./agy-init --validate-catalog",
+        "python3 -m unittest discover -s tests"
+      ]
+    }
+  ]
+}

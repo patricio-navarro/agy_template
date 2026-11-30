@@ -103,8 +103,9 @@ Want to see what will be created and removed before touching disk? Add `--dry-ru
 ## What You End Up With
 
 - **Focused AI Rules:** A short `AGENTS.md` router, `.agents/stack-profile.md` with your test commands, shared engineering principles (**DRY**, **KISS**, **YAGNI**, **CAZZ**), multi-agent PR review gates, parallel worktree orchestration, and only the skills your stack needs.
-- **Safety Hooks:** Antigravity `PreToolUse` checks and Git hooks (`.githooks/`) that block committed `.env` secrets, catch broken `file:///` links in Markdown, validate commit formats, and gate merges, destructive database actions, or production deploys.
-- **CI/CD & PR/MR Templates:** Ready-to-run `.github/workflows/ci.yml` + Dependabot, `bitbucket-pipelines.yml` + `.bitbucket/pull_request_template.md`, or `.gitlab-ci.yml` + `.gitlab/merge_request_templates/Default.md`.
+- **Closed-Loop Lifecycle & Safety Hooks:** Antigravity `SessionStart`, `PreToolUse`, `PostToolUse`, and `Stop` hooks plus Git hooks (`.githooks/`) that enforce ticket-linked branches before coding, automatically run stack lint/type/unit checks after every coding turn, force agents to keep ticket worklogs and `doc_impact` up to date, block committed `.env` secrets, catch broken `file:///` links, and gate merges or production deploys.
+- **Zero-Setup Work Tracking (`markdown` -> GitHub Issues / Jira / Linear):** Starts Day-0 with conflict-free `tickets/TASK-NNN-<slug>.md` files and graduates full history cleanly to GitHub Issues, Jira, or Linear via `python3 .agents/hooks/tracker_cli.py migrate`.
+- **CI/CD & PR/MR Templates:** Ready-to-run `.github/workflows/ci.yml` + Dependabot, `bitbucket-pipelines.yml` + `.bitbucket/pull_request_template.md`, or `.gitlab-ci.yml` + `.gitlab/merge_request_templates/Default.md` with PR/MR governance checks.
 - **Cloud Scripts:** Idempotent `scripts/provision.sh` and `scripts/deploy.sh` with Secret Manager and Sandbox/Production parity when Cloud Run is selected.
 
 When initializing an `agy_template` clone in-place, `agy-init`, `core/`, `modules/`, and `tests/` remove themselves automatically—no leftover template scaffolding. When targeting an existing repository, existing `README.md` and `docs/` files are preserved, `.gitignore` and `.env.example` lines are merged without duplicates, and re-running `./agy-init` reads `.agy-manifest.json` to add/switch modules and prune stale harness files.
@@ -113,7 +114,7 @@ When initializing an `agy_template` clone in-place, `agy-init`, `core/`, `module
 
 ## Available Modules
 
-Mix and match across **17 modules in 6 categories** (multi-select allowed for **Data & BaaS**; pass `none` for optional categories):
+Mix and match across **18 modules in 6 categories** (multi-select allowed for **Data & BaaS**; pass `none` for optional categories):
 
 | Category | Module ID | What It Covers |
 | :--- | :--- | :--- |
@@ -128,6 +129,7 @@ Mix and match across **17 modules in 6 categories** (multi-select allowed for **
 | **Data & BaaS** | `supabase` | Supabase Auth, PostgreSQL RLS policies, migrations, `supabase start` / `db reset` / `test db` |
 | **Data & BaaS** | `alloydb` | Google Cloud AlloyDB, Auth Proxy / language connectors, IAM auth, `pgvector` & columnar engine |
 | **Cloud** | `gcp-cloudrun` | Cloud Run `provision.sh` & `deploy.sh`, Secret Manager, Sandbox/Prod parity |
+| **Issue Tracker** | `markdown` *(default)* | Conflict-free `tickets/TASK-NNN-<slug>.md` tracking + `tracker_cli.py migrate` graduation |
 | **Issue Tracker** | `github-issues` | GitHub Issues & Milestones via `gh` CLI |
 | **Issue Tracker** | `jira` | Atlassian Jira (`PROJ-<num>`), JQL checks, commit key enforcement |
 | **Issue Tracker** | `linear` | Linear (`TEAM-<num>`), cycles/projects, MCP config, commit key enforcement |

@@ -10,6 +10,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+HOOK_DIR = Path(__file__).resolve().parent
+if str(HOOK_DIR) not in sys.path:
+    sys.path.insert(0, str(HOOK_DIR))
+
+import tracker_cli  # noqa: E402
+
 DECISION_PRECEDENCE = {
     "deny": 3,
     "force_ask": 2,
@@ -70,6 +76,84 @@ def _is_workspace_initialized(cwd: str, workspace_paths: list[str]) -> bool:
     return any(c.is_file() for c in candidates)
 
 
+def _relative_to_root(target: Path, root: Path) -> Path | None:
+    try:
+        return target.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return None
+
+
+def _check_tracked_branch_edit(
+    target: Path,
+    cwd: str,
+    workspace_paths: list[str],
+    initialized: bool,
+) -> dict[str, str] | None:
+    """Enforce that repo edits happen on a ticket-linked branch (hard deny on main/untracked)."""
+    if os.environ.get("AGY_ALLOW_UNTRACKED_EDIT") == "1":
+        return None
+
+    workspace_root = tracker_cli.find_workspace_root(cwd, workspace_paths, __file__)
+    cfg = tracker_cli.load_quality_gate_config(workspace_root)
+    if not cfg:
+        return None
+    if not (initialized or cfg.get("mode") == "template_repo"):
+        return None
+    if not tracker_cli.is_git_repo(workspace_root):
+        return None
+
+    tracker_cfg = cfg.get("tracker") or {}
+    tracker_id = str(tracker_cfg.get("id") or "markdown")
+    raw_tickets_dir = str(tracker_cfg.get("tickets_dir") or "tickets").strip("/") or "tickets"
+    branch_conv = str(tracker_cfg.get("branch_convention") or "feature/<ticket-id>-<short-slug>")
+
+    try:
+        resolved_tdir = tracker_cli.resolve_tickets_dir(workspace_root, raw_tickets_dir)
+        tickets_dir = resolved_tdir.relative_to(workspace_root.resolve()).as_posix()
+        tickets_parts = resolved_tdir.relative_to(workspace_root.resolve()).parts
+    except ValueError:
+        tickets_dir = "tickets"
+        tickets_parts = ("tickets",)
+
+    rel = _relative_to_root(target, workspace_root)
+    if rel is not None:
+        if len(rel.parts) >= 2 and rel.parts[0] == ".agents" and rel.parts[1] == ".state":
+            return None
+        if tracker_id == "markdown" and len(rel.parts) >= len(tickets_parts) and rel.parts[: len(tickets_parts)] == tickets_parts:
+            return None
+
+    branch = tracker_cli.get_git_branch(workspace_root)
+    if not branch:
+        return None
+
+    ticket_id = tracker_cli.extract_branch_ticket(branch, tracker_cfg)
+    if branch in ("main", "master") or not ticket_id:
+        create_hint = (
+            "Create a ticket first (`python3 .agents/hooks/tracker_cli.py create --title \"...\"`) "
+            if tracker_id == "markdown"
+            else "Create or claim a ticket in the active issue tracker "
+        )
+        return {
+            "decision": "deny",
+            "reason": (
+                f"Tracked-Work Guard: Direct edits on branch '{branch}' are blocked. "
+                f"{create_hint}and checkout '{branch_conv}' before editing repository files."
+            ),
+        }
+
+    if tracker_id == "markdown" and tracker_cli.find_ticket_file(workspace_root, ticket_id, tickets_dir) is None:
+        return {
+            "decision": "deny",
+            "reason": (
+                f"Tracked-Work Guard: Branch '{branch}' references '{ticket_id}', but no "
+                f"'{tickets_dir}/{ticket_id}-*.md' file exists. Create it first via "
+                "`python3 .agents/hooks/tracker_cli.py create ...`."
+            ),
+        }
+
+    return None
+
+
 def evaluate_payload(payload: dict[str, Any], rules_data: dict[str, Any] | None = None) -> dict[str, str]:
     tool_call = payload.get("toolCall") or {}
     tool_name = str(tool_call.get("name") or "")
@@ -111,6 +195,11 @@ def evaluate_payload(payload: dict[str, Any], rules_data: dict[str, Any] | None 
                     "decision": "deny",
                     "reason": "Markdown Hygiene Rule: Committed repository .md files must use portable relative paths, never machine-local ](file:///...) links.",
                 }
+
+        initialized = _is_workspace_initialized(cwd, workspace_paths)
+        tracking_block = _check_tracked_branch_edit(target, cwd, workspace_paths, initialized)
+        if tracking_block is not None:
+            return tracking_block
 
         return {"decision": "allow"}
 

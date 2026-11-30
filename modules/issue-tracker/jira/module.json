@@ -13,6 +13,8 @@
   ],
   "branch_convention": "feature/{{JIRA_PROJECT_KEY}}-<num>-<short-slug> or fix/{{JIRA_PROJECT_KEY}}-<num>-<short-slug>",
   "pr_ticket_syntax": "{{JIRA_PROJECT_KEY}}-<num>",
+  "ticket_regex": "\\b{{JIRA_PROJECT_KEY}}-[0-9]+\\b",
+  "branch_ticket_regex": "(?:^|[/_-])({{JIRA_PROJECT_KEY}}-[0-9]+)(?:[/_-]|$)",
   "agents_md_rules": [
     "**Issue Tracker (Jira — {{JIRA_PROJECT_KEY}}):** Follow [`.agents/skills/tracker-jira/SKILL.md`](.agents/skills/tracker-jira/SKILL.md). Reference `{{JIRA_PROJECT_KEY}}-<num>` in every feature/fix branch, commit, and Pull Request."
   ],

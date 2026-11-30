@@ -93,6 +93,20 @@ def _render_step_block(job: dict[str, Any], indent: str, custom_defs: dict[str, 
     return lines
 
 
+def _render_pr_governance_step() -> list[str]:
+    return [
+        "    - step:",
+        '        name: "PR Hygiene & Markdown Check"',
+        "        image: python:3.12-slim",
+        "        script:",
+        "          - |",
+        "            if grep -rnE '\\]\\(file:///' . --include='*.md' --exclude-dir=.git; then",
+        "              echo 'Machine-local file:/// links are forbidden in committed markdown.'",
+        "              exit 1",
+        "            fi",
+    ]
+
+
 def _render_pipelines_yml(ci_jobs: list[dict[str, Any]]) -> str:
     custom_defs: dict[str, str] = {}
     if not ci_jobs:
@@ -114,6 +128,8 @@ def _render_pipelines_yml(ci_jobs: list[dict[str, Any]]) -> str:
         for job in ci_jobs:
             pipeline_body.extend(_render_step_block(job, "        ", custom_defs))
 
+    pr_body = [*pipeline_body, *_render_pr_governance_step()] if ci_jobs else pipeline_body
+
     lines: list[str] = []
     if custom_defs:
         lines.extend(["definitions:", "  caches:"])
@@ -130,7 +146,7 @@ def _render_pipelines_yml(ci_jobs: list[dict[str, Any]]) -> str:
         *pipeline_body,
         "  pull-requests:",
         "    '**':",
-        *pipeline_body,
+        *pr_body,
     ])
     return "\n".join(lines) + "\n"
 

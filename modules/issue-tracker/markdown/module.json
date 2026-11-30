@@ -1,0 +1,16 @@
+{
+  "id": "markdown",
+  "category": "issue-tracker",
+  "name": "Repo-Native Markdown Tickets",
+  "description": "Zero-setup in-repo work tracking via conflict-free tickets/TASK-NNN-<slug>.md files with full-history migration to GitHub Issues, Jira, or Linear.",
+  "branch_convention": "feature/TASK-<id>-<short-slug> or fix/TASK-<id>-<short-slug>",
+  "pr_ticket_syntax": "Closes TASK-<id>",
+  "ticket_regex": "\\bTASK-[0-9]+\\b",
+  "branch_ticket_regex": "(?:^|[/_-])(TASK-[0-9]+)(?:[/_-]|$)",
+  "pr_checklist": [
+    "Ticket `tickets/TASK-<id>-*.md` status, worklog, and `doc_impact` are updated"
+  ],
+  "agents_md_rules": [
+    "**Issue Tracker (Markdown Tickets):** Follow [`.agents/skills/tracker-markdown/SKILL.md`](.agents/skills/tracker-markdown/SKILL.md). Track every change in conflict-free `tickets/TASK-<id>-<slug>.md` files via `python3 .agents/hooks/tracker_cli.py`, and graduate to GitHub Issues/Jira/Linear anytime via `tracker_cli.py migrate`."
+  ]
+}

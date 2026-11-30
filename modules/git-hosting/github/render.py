@@ -48,7 +48,38 @@ def _render_guard_condition(guard_files: list[str]) -> str:
     return " || ".join(checks)
 
 
-def _render_ci_yml(ci_jobs: list[dict[str, Any]]) -> str:
+def _render_pr_governance_job(pr_ticket_regex: str) -> list[str]:
+    lines = [
+        "  pr-governance:",
+        '    name: "PR Ticket & Markdown Hygiene"',
+        "    if: github.event_name == 'pull_request'",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - name: Checkout repository",
+        "        uses: actions/checkout@v4",
+        "      - name: Verify no machine-local markdown links",
+        "        run: |",
+        "          if grep -rnE '\\]\\(file:///' . --include='*.md' --exclude-dir=.git; then",
+        "            echo 'Machine-local file:/// links are forbidden in committed markdown.'",
+        "            exit 1",
+        "          fi",
+    ]
+    if pr_ticket_regex:
+        lines.extend(
+            [
+                "      - name: Verify PR references tracked ticket",
+                "        env:",
+                "          PR_TITLE: ${{ github.event.pull_request.title }}",
+                "          PR_BODY: ${{ github.event.pull_request.body }}",
+                f"          TICKET_REGEX: {_yaml_quote(pr_ticket_regex)}",
+                "        run: |",
+                '          python3 -c "import os, re, sys; pat = os.environ.get(\'TICKET_REGEX\', \'\'); txt = os.environ.get(\'PR_TITLE\', \'\') + \'\\n\' + os.environ.get(\'PR_BODY\', \'\'); sys.exit(0 if not pat or re.search(pat, txt) else f\'PR title or body must reference a tracked ticket matching {pat}\')"',
+            ]
+        )
+    return lines
+
+
+def _render_ci_yml(ci_jobs: list[dict[str, Any]], pr_ticket_regex: str = "") -> str:
     lines = [
         "name: CI",
         "",
@@ -86,6 +117,7 @@ def _render_ci_yml(ci_jobs: list[dict[str, Any]]) -> str:
                 "          fi",
             ]
         )
+        lines.extend(_render_pr_governance_job(pr_ticket_regex))
         return "\n".join(lines) + "\n"
 
     for job in ci_jobs:
@@ -121,6 +153,7 @@ def _render_ci_yml(ci_jobs: list[dict[str, Any]]) -> str:
             else:
                 lines.append(f"          {step_run}")
 
+    lines.extend(_render_pr_governance_job(pr_ticket_regex))
     return "\n".join(lines) + "\n"
 
 
@@ -172,8 +205,9 @@ def _render_dependabot(ecosystems: list[str]) -> str:
 def render_files(context: dict[str, Any]) -> dict[str, str]:
     ci_jobs = context.get("ci_jobs") or []
     ecosystems = context.get("dependabot_ecosystems") or ["github-actions"]
+    pr_ticket_regex = str(context.get("pr_ticket_regex") or "")
     return {
-        ".github/workflows/ci.yml": _render_ci_yml(ci_jobs),
+        ".github/workflows/ci.yml": _render_ci_yml(ci_jobs, pr_ticket_regex),
         ".github/pull_request_template.md": _render_pr_template(context),
         ".github/dependabot.yml": _render_dependabot(ecosystems),
     }

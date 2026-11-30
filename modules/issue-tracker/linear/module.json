@@ -13,6 +13,8 @@
   ],
   "branch_convention": "feature/{{LINEAR_TEAM_KEY}}-<num>-<short-slug> or fix/{{LINEAR_TEAM_KEY}}-<num>-<short-slug>",
   "pr_ticket_syntax": "{{LINEAR_TEAM_KEY}}-<num>",
+  "ticket_regex": "\\b{{LINEAR_TEAM_KEY}}-[0-9]+\\b",
+  "branch_ticket_regex": "(?:^|[/_-])({{LINEAR_TEAM_KEY}}-[0-9]+)(?:[/_-]|$)",
   "pr_checklist": [
     "Linear issue `{{LINEAR_TEAM_KEY}}-<num>` acceptance criteria verified and workflow status updated"
   ],

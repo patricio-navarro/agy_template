@@ -8,6 +8,21 @@
     "mypy .",
     "pytest -q"
   ],
+  "post_dev_checks": [
+    {
+      "id": "python-fast-quality",
+      "dedupe_key": "python-fast-quality",
+      "name": "Python Lint, Type Check & Fast Tests",
+      "guard_files": ["pyproject.toml", "requirements.txt"],
+      "extensions": [".py"],
+      "timeout": 45,
+      "commands": [
+        "if command -v ruff >/dev/null 2>&1; then ruff check . && ruff format --check .; fi",
+        "if command -v mypy >/dev/null 2>&1; then mypy .; fi",
+        "if command -v pytest >/dev/null 2>&1; then pytest -q; fi"
+      ]
+    }
+  ],
   "evaluators": [
     {
       "name": "Python FastAPI, Async Safety & API Contract Evaluator",

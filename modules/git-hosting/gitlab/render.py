@@ -139,7 +139,44 @@ def _render_job(job: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _render_gitlab_ci_yml(ci_jobs: list[dict[str, Any]]) -> str:
+def _render_mr_governance_job(pr_ticket_regex: str) -> list[str]:
+    lines = [
+        "",
+        "# Merge Request Ticket & Markdown Hygiene",
+        "mr-governance:",
+        "  stage: test",
+        "  image: python:3.12-slim",
+        "  rules:",
+        '    - if: $CI_PIPELINE_SOURCE == "merge_request_event"',
+    ]
+    if pr_ticket_regex:
+        lines.extend(
+            [
+                "  variables:",
+                f"    TICKET_REGEX: {_yaml_quote(pr_ticket_regex)}",
+            ]
+        )
+    lines.extend(
+        [
+            "  script:",
+            "    - |",
+            "      if grep -rnE '\\]\\(file:///' . --include='*.md' --exclude-dir=.git; then",
+            "        echo 'Machine-local file:/// links are forbidden in committed markdown.'",
+            "        exit 1",
+            "      fi",
+        ]
+    )
+    if pr_ticket_regex:
+        lines.extend(
+            [
+                "    - |",
+                '      python3 -c \'import os, re, sys; pat = os.environ.get("TICKET_REGEX", ""); txt = os.environ.get("CI_MERGE_REQUEST_TITLE", "") + "\\n" + os.environ.get("CI_MERGE_REQUEST_DESCRIPTION", ""); sys.exit(0 if not pat or re.search(pat, txt) else f"MR title or description must reference a tracked ticket matching {pat}")\'',
+            ]
+        )
+    return lines
+
+
+def _render_gitlab_ci_yml(ci_jobs: list[dict[str, Any]], pr_ticket_regex: str = "") -> str:
     lines = [
         "stages:",
         "  - test",
@@ -171,12 +208,14 @@ def _render_gitlab_ci_yml(ci_jobs: list[dict[str, Any]]) -> str:
                 "      fi",
             ]
         )
+        lines.extend(_render_mr_governance_job(pr_ticket_regex))
         return "\n".join(lines) + "\n"
 
     for job in ci_jobs:
         lines.append("")
         lines.extend(_render_job(job))
 
+    lines.extend(_render_mr_governance_job(pr_ticket_regex))
     return "\n".join(lines) + "\n"
 
 
@@ -210,7 +249,8 @@ def _render_mr_template(context: dict[str, Any]) -> str:
 def render_files(context: dict[str, Any]) -> dict[str, str]:
     """Generate .gitlab-ci.yml and .gitlab/merge_request_templates/Default.md."""
     ci_jobs = context.get("ci_jobs") or []
+    pr_ticket_regex = str(context.get("pr_ticket_regex") or "")
     return {
-        ".gitlab-ci.yml": _render_gitlab_ci_yml(ci_jobs),
+        ".gitlab-ci.yml": _render_gitlab_ci_yml(ci_jobs, pr_ticket_regex),
         ".gitlab/merge_request_templates/Default.md": _render_mr_template(context),
     }

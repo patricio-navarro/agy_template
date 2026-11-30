@@ -1,0 +1,10 @@
+{
+  "header_regex": "^(feat|fix|refactor|docs|test|chore|ci|perf|build|revert)(\\([A-Za-z0-9_#/.-]+\\))?!?: .+",
+  "ticket_required_types": [
+    "feat",
+    "fix",
+    "refactor"
+  ],
+  "ticket_regex": "(#[0-9]+|\\bissue-[0-9]+\\b)",
+  "example": "feat(#12): add rate limiter to webhook endpoint"
+}

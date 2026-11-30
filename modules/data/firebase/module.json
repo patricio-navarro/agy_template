@@ -6,6 +6,20 @@
   "verification_commands": [
     "npm run test:rules  # required when firestore.rules or security rules tests change (or npx -y firebase-tools@latest emulators:exec ...)"
   ],
+  "post_dev_checks": [
+    {
+      "id": "firebase-rules-fast",
+      "dedupe_key": "firebase-rules-fast",
+      "name": "Firestore Rules Static Sanity Check",
+      "guard_files": ["firestore.rules"],
+      "extensions": [".rules"],
+      "timeout": 15,
+      "commands": [
+        "grep -qE \"rules_version\\s*=\\s*'2'\\s*;\" firestore.rules",
+        "! grep -qE \"allow\\s+(read,\\s*write|read|write)\\s*:\\s*if\\s+true\\s*;\" firestore.rules"
+      ]
+    }
+  ],
   "evaluators": [
     {
       "name": "Firebase Auth & Firestore Security Rules Evaluator",

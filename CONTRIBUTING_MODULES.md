@@ -35,6 +35,9 @@ modules/<category>/<module-id>/
 | `description` | string | Yes | Concise summary shown in `--list-modules` and interactive prompts. |
 | `parameters` | array | No | Prompt/CLI overrides (`name`, `description`, `default`, `regex`) substituted as `{{PARAM}}`. |
 | `verification_commands` | string[] | No | Commands listed in `.agents/stack-profile.md` and `README.md`. |
+| `post_dev_checks` | object[] | No | Fast end-of-turn `Stop` hook checks (`id`, `dedupe_key`, `name`, `guard_files`, `extensions`, `timeout`, `commands`). |
+| `ticket_regex` | string | No | (Issue Tracker) Regex enforced in CI PR/MR governance and commits. |
+| `branch_ticket_regex` | string | No | (Issue Tracker) Regex used by `PreToolUse`/`Stop` hooks to extract ticket IDs from branch names. |
 | `evaluators` | object[] | No | `{ "name", "scope" }` entries for Tier 2 `pr-quality-gate` reviews. |
 | `single_concurrency_locks` | string[] | No | Shared-resource mutex notes for `parallel-pr-orchestrator`. |
 | `pr_checklist` | string[] | No | Verification checkboxes merged into PR templates. |
@@ -68,9 +71,10 @@ def render_files(context: dict) -> dict[str, str]:
 
 ## 4. Validate Before Opening a PR
 
-Run both the catalog validator and the full automated test suite:
+Configure local contributor Git hooks once per clone (`core.hooksPath = .githooks`), then run both the catalog validator and the full automated test suite:
 
 ```sh
+./agy-init --install-template-hooks
 ./agy-init --validate-catalog
 python3 -m unittest discover -s tests -v
 ```
