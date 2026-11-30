@@ -31,7 +31,7 @@
         ".tmpl",
         ".md"
       ],
-      "timeout": 90,
+      "timeout": 150,
       "commands": [
         "./agy-init --validate-catalog",
         "python3 -m unittest discover -s tests"

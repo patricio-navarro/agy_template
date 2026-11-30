@@ -487,6 +487,11 @@ def _validate_module_manifest(cat_id: str, mod: ModuleSpec, errors: list[str]) -
                     val = chk.get(list_key)
                     if val is not None and (not isinstance(val, list) or any(not isinstance(x, str) for x in val)):
                         errors.append(f"{manifest_path}: post_dev_checks[{idx}] '{list_key}' must be a list of strings")
+                timeout_val = chk.get("timeout")
+                if timeout_val is not None and (
+                    isinstance(timeout_val, bool) or not isinstance(timeout_val, int) or timeout_val <= 0
+                ):
+                    errors.append(f"{manifest_path}: post_dev_checks[{idx}] 'timeout' must be a positive integer")
 
     guard_file = mod.path / "hooks" / "guard_rules.json"
     if guard_file.is_file():

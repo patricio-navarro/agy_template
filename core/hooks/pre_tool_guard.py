@@ -104,14 +104,22 @@ def _check_tracked_branch_edit(
 
     tracker_cfg = cfg.get("tracker") or {}
     tracker_id = str(tracker_cfg.get("id") or "markdown")
-    tickets_dir = str(tracker_cfg.get("tickets_dir") or "tickets")
+    raw_tickets_dir = str(tracker_cfg.get("tickets_dir") or "tickets").strip("/") or "tickets"
     branch_conv = str(tracker_cfg.get("branch_convention") or "feature/<ticket-id>-<short-slug>")
+
+    try:
+        resolved_tdir = tracker_cli.resolve_tickets_dir(workspace_root, raw_tickets_dir)
+        tickets_dir = resolved_tdir.relative_to(workspace_root.resolve()).as_posix()
+        tickets_parts = resolved_tdir.relative_to(workspace_root.resolve()).parts
+    except ValueError:
+        tickets_dir = "tickets"
+        tickets_parts = ("tickets",)
 
     rel = _relative_to_root(target, workspace_root)
     if rel is not None:
         if len(rel.parts) >= 2 and rel.parts[0] == ".agents" and rel.parts[1] == ".state":
             return None
-        if tracker_id == "markdown" and len(rel.parts) >= 1 and rel.parts[0] == tickets_dir:
+        if tracker_id == "markdown" and len(rel.parts) >= len(tickets_parts) and rel.parts[: len(tickets_parts)] == tickets_parts:
             return None
 
     branch = tracker_cli.get_git_branch(workspace_root)

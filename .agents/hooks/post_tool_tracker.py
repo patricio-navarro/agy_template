@@ -25,6 +25,7 @@ COMMAND_MUTATION_PATTERNS = (
 
 MCP_MUTATION_RE = re.compile(r"(?:create|update|edit|comment|transition|close|add_comment)", re.IGNORECASE)
 MCP_TRACKER_RE = re.compile(r"(?:jira|atlassian|linear|github|issue)", re.IGNORECASE)
+MCP_GITHUB_ISSUE_RE = re.compile(r"(?:issue|workitem|ticket)", re.IGNORECASE)
 
 
 def _detect_tracker_mutation(payload: dict[str, Any], tickets_dir: str) -> str | None:
@@ -48,6 +49,11 @@ def _detect_tracker_mutation(payload: dict[str, Any], tickets_dir: str) -> str |
     if tool_name == "call_mcp_tool" or MCP_TRACKER_RE.search(tool_name):
         server = str(args.get("ServerName") or "")
         mcp_tool = str(args.get("ToolName") or tool_name)
+        is_github_only = bool(re.search(r"github", f"{server} {mcp_tool}", re.IGNORECASE)) and not bool(
+            re.search(r"(?:jira|atlassian|linear)", f"{server} {mcp_tool}", re.IGNORECASE)
+        )
+        if is_github_only and not MCP_GITHUB_ISSUE_RE.search(mcp_tool):
+            return None
         if MCP_TRACKER_RE.search(f"{server} {mcp_tool}") and MCP_MUTATION_RE.search(mcp_tool):
             return f"mcp:{server}/{mcp_tool}"
 
@@ -67,7 +73,7 @@ def process_post_tool(payload: dict[str, Any]) -> dict[str, Any]:
         return {}
 
     tracker_cfg = cfg.get("tracker") or {}
-    tickets_dir = str(tracker_cfg.get("tickets_dir") or "tickets")
+    tickets_dir = str(tracker_cfg.get("tickets_dir") or "tickets").strip("/") or "tickets"
     mutation_source = _detect_tracker_mutation(payload, tickets_dir)
     if not mutation_source:
         return {}

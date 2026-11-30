@@ -719,6 +719,147 @@ class TestQualityAndTracking(unittest.TestCase):
                 self.assertTrue((out / ".githooks" / "pre-commit.d" / "30-java-check.sh").is_file())
                 self.assertTrue((out / ".githooks" / "pre-push.d" / "30-java-test.sh").is_file())
 
+    def test_tickets_dir_traversal_and_symlink_rejection(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "core" / "hooks"))
+        import tracker_cli  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ws = (tmp_path / "ws").resolve()
+            ws.mkdir()
+            (ws / "keep.txt").write_text("safe\n", encoding="utf-8")
+            outside = (tmp_path / "outside").resolve()
+            outside.mkdir()
+            (outside / "secret.txt").write_text("keep\n", encoding="utf-8")
+            (ws / "sym_tickets").symlink_to(outside)
+
+            for bad_dir in ("", ".", "..", "../outside", "/tmp/abs_tickets", "sym_tickets", "nested/../tickets"):
+                with self.subTest(bad_dir=bad_dir):
+                    for subcmd in (
+                        ["create", "--title", "Bad", "--dir", bad_dir],
+                        ["list", "--dir", bad_dir],
+                        ["migrate", "--to", "github-issues", "--dir", bad_dir, "--dry-run"],
+                    ):
+                        res = subprocess.run(
+                            [sys.executable, str(REPO_ROOT / "core" / "hooks" / "tracker_cli.py"), "--workspace", str(ws), *subcmd],
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        self.assertNotEqual(res.returncode, 0, msg=f"Expected failure for {subcmd}")
+
+                    with self.assertRaises(ValueError):
+                        tracker_cli.resolve_tickets_dir(ws, bad_dir)
+
+            self.assertEqual((ws / "keep.txt").read_text(encoding="utf-8"), "safe\n")
+            self.assertEqual((outside / "secret.txt").read_text(encoding="utf-8"), "keep\n")
+
+    def test_yaml_frontmatter_roundtrip_and_custom_section_preservation(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "core" / "hooks"))
+        import tracker_cli  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            tricky_title = 'Fix "auth" \\ path\\to\\file\nstatus: done'
+            created = tracker_cli.create_ticket(
+                ws,
+                title=tricky_title,
+                milestone='v2: "alpha"',
+                status="in_progress",
+            )
+            self.assertEqual(created["id"], "TASK-001")
+            self.assertEqual(created["title"], tricky_title)
+            self.assertEqual(created["status"], "in_progress")
+            self.assertEqual(created["milestone"], 'v2: "alpha"')
+
+            # Inject custom sections and an extra frontmatter key, then update via tracker_cli
+            tpath = Path(created["path"])
+            original = tpath.read_text(encoding="utf-8")
+            patched = original.replace(
+                "---\n\n## Summary",
+                "owner: alice\n---\n\n## Summary",
+                1,
+            ).replace(
+                "## Agent Worklog",
+                "## Design Notes\nKeep token TTL short.\n\n## Verification\nRun pytest.\n\n## Agent Worklog",
+                1,
+            )
+            tpath.write_text(patched, encoding="utf-8")
+
+            updated = tracker_cli.update_ticket(
+                ws,
+                "TASK-001",
+                status="done",
+                doc_impact='updated: docs/README.md\nstatus: open',
+                note='Verified "auth" fix.',
+            )
+            self.assertEqual(updated["title"], tricky_title)
+            self.assertEqual(updated["status"], "done")
+            self.assertEqual(updated["doc_impact"], "updated: docs/README.md\nstatus: open")
+            self.assertEqual(updated["owner"], "alice")
+            self.assertEqual(
+                updated["extra_sections"],
+                [("Design Notes", "Keep token TTL short."), ("Verification", "Run pytest.")],
+            )
+            rendered = tpath.read_text(encoding="utf-8")
+            self.assertLess(rendered.index("## Design Notes"), rendered.index("## Verification"))
+            self.assertLess(rendered.index("## Verification"), rendered.index("## Agent Worklog"))
+
+    def test_post_tool_github_mcp_filter_and_branch_ticket_priority(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "core" / "hooks"))
+        import tracker_cli  # noqa: E402
+
+        # Explicit issue-<id> takes priority over incidental numbers
+        gh_cfg = {"id": "github-issues", "branch_ticket_regex": r"(?:^|[/_-])((?:issue-)?[0-9]+)(?:[/_-]|$)"}
+        self.assertEqual(tracker_cli.extract_branch_ticket("feature/2026-issue-15-fix", gh_cfg), "#15")
+        self.assertEqual(tracker_cli.extract_branch_ticket("feat/42-data-harness", gh_cfg), "#42")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = (Path(tmp) / "gh-mcp").resolve()
+            repo.mkdir()
+            _git_init(repo)
+            subprocess.run(
+                [
+                    str(AGY_INIT),
+                    "--project-name",
+                    "GH MCP",
+                    "--backend",
+                    "python-fastapi",
+                    "--issue-tracker",
+                    "github-issues",
+                    "--git-hosting",
+                    "github",
+                    "--output-dir",
+                    str(repo),
+                    "--yes",
+                ],
+                cwd=REPO_ROOT,
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(["git", "-C", str(repo), "checkout", "-b", "feature/2026-issue-15-fix"], check=True, capture_output=True)
+
+            post_hook = repo / ".agents" / "hooks" / "post_tool_tracker.py"
+            receipt = repo / ".agents" / ".state" / "sync-feature_2026-issue-15-fix.json"
+
+            # Non-issue GitHub MCP calls must NOT record a tracker receipt
+            for non_issue_tool in ("create_branch", "create_pull_request", "update_pull_request"):
+                _run_hook(
+                    post_hook,
+                    {"toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "github", "ToolName": non_issue_tool}}, "workspacePaths": [str(repo)], "cwd": str(repo)},
+                    cwd=repo / ".agents",
+                )
+                self.assertFalse(receipt.exists(), msg=f"{non_issue_tool} should not stamp tracker receipt")
+
+            # GitHub issue MCP mutation DOES record a receipt
+            _run_hook(
+                post_hook,
+                {"toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "github", "ToolName": "add_issue_comment"}}, "workspacePaths": [str(repo)], "cwd": str(repo)},
+                cwd=repo / ".agents",
+            )
+            self.assertTrue(receipt.is_file())
+            self.assertEqual(json.loads(receipt.read_text(encoding="utf-8"))["ticket_id"], "#15")
+
 
 if __name__ == "__main__":
     unittest.main()

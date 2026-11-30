@@ -215,6 +215,10 @@ def extract_branch_ticket(branch: str, tracker_cfg: Mapping[str, Any]) -> str | 
     if not branch:
         return None
     tracker_id = str(tracker_cfg.get("id") or "markdown")
+    if tracker_id == "github-issues":
+        explicit = re.search(r"(?:^|[/_-])issue-([0-9]+)(?:[/_-]|$)", branch, re.IGNORECASE)
+        if explicit:
+            return f"#{explicit.group(1)}"
     pattern = str(tracker_cfg.get("branch_ticket_regex") or "")
     if not pattern:
         pattern = tracker_config_for(tracker_id, tracker_cfg.get("params"))[0]["branch_ticket_regex"]
@@ -232,9 +236,57 @@ def extract_branch_ticket(branch: str, tracker_cfg: Mapping[str, Any]) -> str | 
 
 def _unquote(value: str) -> str:
     val = value.strip()
-    if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-        return val[1:-1]
+    if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
+        try:
+            decoded = json.loads(val)
+            if isinstance(decoded, str):
+                return decoded
+        except Exception:
+            pass
+        return val[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    if len(val) >= 2 and val.startswith("'") and val.endswith("'"):
+        return val[1:-1].replace("''", "'")
     return val
+
+
+def _format_frontmatter_scalar(val: str) -> str:
+    """Serialize a YAML frontmatter scalar safely, preventing quote/newline injection."""
+    normalized = val.replace("\r\n", "\n").replace("\r", "\n")
+    needs_quote = (
+        normalized == ""
+        or normalized != normalized.strip()
+        or normalized[0] in ("-", "[", "{", "*", "&", "!", "|", ">", "%", "@", "`")
+        or any(ch in normalized for ch in (":", "#", '"', "'", "\\", "\n", "\t"))
+    )
+    return json.dumps(normalized) if needs_quote else normalized
+
+
+def resolve_tickets_dir(workspace_root: Path, tickets_dir: str = "tickets") -> Path:
+    """Resolve tickets_dir strictly inside workspace_root without traversal or symlinks."""
+    raw = (tickets_dir or "").strip()
+    if not raw:
+        raise ValueError("tickets_dir must be a non-empty relative path.")
+    normalized = raw.replace("\\", "/")
+    if Path(raw).is_absolute() or normalized.startswith("/"):
+        raise ValueError(f"Refusing absolute tickets_dir path '{tickets_dir}'.")
+    parts = [p for p in normalized.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError(f"Unsafe relative tickets_dir path blocked: '{tickets_dir}'.")
+
+    base = workspace_root.resolve()
+    current = base
+    for part in parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(f"Refusing symlink in tickets_dir path '{tickets_dir}': {current}")
+    resolved = current.resolve()
+    if resolved == base or not resolved.is_relative_to(base):
+        raise ValueError(f"tickets_dir '{tickets_dir}' escapes workspace '{workspace_root}'.")
+    return current
+
+
+STANDARD_META_KEYS = frozenset({"id", "title", "status", "type", "milestone", "doc_impact", "branch", "updated_at"})
+STANDARD_SECTIONS = frozenset({"Summary", "Acceptance Criteria", "Agent Worklog"})
 
 
 def parse_ticket_file(path: Path) -> dict[str, Any]:
@@ -256,15 +308,24 @@ def parse_ticket_file(path: Path) -> dict[str, Any]:
 
     body = text[match.end() :]
     sections: dict[str, list[str]] = {}
+    section_order: list[str] = []
     current = "preamble"
     sections[current] = []
     for line in body.splitlines():
         if line.startswith("## "):
             current = line[3:].strip()
+            if current not in sections:
+                section_order.append(current)
             sections.setdefault(current, [])
         else:
             sections[current].append(line)
 
+    extra_sections = [
+        (name, "\n".join(sections[name]).strip())
+        for name in section_order
+        if name not in STANDARD_SECTIONS
+    ]
+    extra_meta = {k: v for k, v in meta.items() if k not in STANDARD_META_KEYS}
     worklog_lines = [ln for ln in sections.get("Agent Worklog", []) if ln.strip().startswith("- ")]
     return {
         **meta,
@@ -273,6 +334,8 @@ def parse_ticket_file(path: Path) -> dict[str, Any]:
         "acceptance_criteria": "\n".join(sections.get("Acceptance Criteria", [])).strip(),
         "worklog": "\n".join(sections.get("Agent Worklog", [])).strip(),
         "worklog_entries": worklog_lines,
+        "extra_sections": extra_sections,
+        "extra_meta": extra_meta,
         "body": body.strip(),
     }
 
@@ -285,7 +348,7 @@ def _ticket_sort_key(ticket: Mapping[str, Any]) -> tuple[int, str]:
 
 def load_all_tickets(workspace_root: Path, tickets_dir: str = "tickets") -> list[dict[str, Any]]:
     """Load and sort all TASK-*.md tickets from tickets_dir."""
-    tdir = workspace_root / tickets_dir
+    tdir = resolve_tickets_dir(workspace_root, tickets_dir)
     if not tdir.is_dir():
         return []
     tickets = [parse_ticket_file(p) for p in sorted(tdir.glob("TASK-*.md"))]
@@ -295,7 +358,7 @@ def load_all_tickets(workspace_root: Path, tickets_dir: str = "tickets") -> list
 
 def find_ticket_file(workspace_root: Path, task_id: str, tickets_dir: str = "tickets") -> Path | None:
     """Locate the Markdown file for task_id (e.g., TASK-001)."""
-    tdir = workspace_root / tickets_dir
+    tdir = resolve_tickets_dir(workspace_root, tickets_dir)
     if not tdir.is_dir():
         return None
     norm = task_id.strip().upper()
@@ -312,19 +375,20 @@ def find_ticket_file(workspace_root: Path, task_id: str, tickets_dir: str = "tic
     return None
 
 
-def _render_ticket_markdown(meta: Mapping[str, str], summary: str, criteria: str, worklog: str) -> str:
+def _render_ticket_markdown(
+    meta: Mapping[str, str],
+    summary: str,
+    criteria: str,
+    worklog: str,
+    extra_sections: Sequence[tuple[str, str]] = (),
+) -> str:
     ordered_keys = ["id", "title", "status", "type", "milestone", "doc_impact", "branch", "updated_at"]
     fm_lines = ["---"]
     for key in ordered_keys:
-        val = str(meta.get(key, ""))
-        if val == "" or any(ch in val for ch in (":", "#", "\"")):
-            escaped = val.replace('"', '\\"')
-            fm_lines.append(f'{key}: "{escaped}"')
-        else:
-            fm_lines.append(f"{key}: {val}")
+        fm_lines.append(f"{key}: {_format_frontmatter_scalar(str(meta.get(key, '')))}")
     for key, val in meta.items():
         if key not in ordered_keys:
-            fm_lines.append(f"{key}: {val}")
+            fm_lines.append(f"{key}: {_format_frontmatter_scalar(str(val))}")
     fm_lines.append("---")
 
     parts = [
@@ -335,11 +399,17 @@ def _render_ticket_markdown(meta: Mapping[str, str], summary: str, criteria: str
         "",
         "## Acceptance Criteria",
         criteria or "- [ ] Implementation verified by automated checks",
-        "",
-        "## Agent Worklog",
-        worklog or f"- {utc_now_iso()}: Created ticket.",
-        "",
     ]
+    for heading, sec_body in extra_sections:
+        parts.extend(["", f"## {heading}", sec_body])
+    parts.extend(
+        [
+            "",
+            "## Agent Worklog",
+            worklog or f"- {utc_now_iso()}: Created ticket.",
+            "",
+        ]
+    )
     return "\n".join(parts)
 
 
@@ -361,7 +431,7 @@ def create_ticket(
     if ticket_type not in VALID_TYPES:
         raise ValueError(f"Invalid type '{ticket_type}'. Expected one of {VALID_TYPES}")
 
-    tdir = workspace_root / tickets_dir
+    tdir = resolve_tickets_dir(workspace_root, tickets_dir)
     tdir.mkdir(parents=True, exist_ok=True)
     max_num = 0
     for existing in tdir.glob("TASK-*.md"):
@@ -414,6 +484,7 @@ def update_ticket(
 
     now = utc_now_iso()
     meta = {
+        **dict(parsed.get("extra_meta") or {}),
         "id": parsed["id"],
         "title": parsed["title"],
         "status": status if status is not None else parsed.get("status", "open"),
@@ -429,7 +500,13 @@ def update_ticket(
         worklog = f"{worklog}\n{entry}".strip() if worklog else entry
 
     path.write_text(
-        _render_ticket_markdown(meta, parsed.get("summary", ""), parsed.get("acceptance_criteria", ""), worklog),
+        _render_ticket_markdown(
+            meta,
+            parsed.get("summary", ""),
+            parsed.get("acceptance_criteria", ""),
+            worklog,
+            extra_sections=parsed.get("extra_sections") or (),
+        ),
         encoding="utf-8",
     )
     return parse_ticket_file(path)
@@ -717,6 +794,7 @@ def migrate_tickets(
     if target not in ("github-issues", "jira", "linear"):
         raise ValueError(f"Unsupported migration target '{target}'.")
 
+    tdir = resolve_tickets_dir(workspace_root, tickets_dir)
     tickets = load_all_tickets(workspace_root, tickets_dir)
     if not tickets:
         raise ValueError(f"No Markdown tickets found under '{workspace_root / tickets_dir}'.")
@@ -802,7 +880,8 @@ def migrate_tickets(
     else:
         _update_tracker_configs_in_place(workspace_root, target, params)
 
-    shutil.rmtree(workspace_root / tickets_dir)
+    if not tdir.is_symlink() and tdir.is_dir():
+        shutil.rmtree(tdir)
 
     closed = [migrated[t["id"]] for t in tickets if t.get("status") == "done"]
     open_ids = [migrated[t["id"]] for t in tickets if t.get("status") != "done"]

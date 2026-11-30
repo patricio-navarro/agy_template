@@ -165,7 +165,7 @@ def _check_tracking_and_docs(
     stop_cfg = cfg.get("stop_gate") or {}
     tracker_cfg = cfg.get("tracker") or {}
     tracker_id = str(tracker_cfg.get("id") or "markdown")
-    tickets_dir = str(tracker_cfg.get("tickets_dir") or "tickets")
+    tickets_dir = str(tracker_cfg.get("tickets_dir") or "tickets").strip("/") or "tickets"
     branch_conv = str(tracker_cfg.get("branch_convention") or "feature/<ticket-id>-<short-slug>")
 
     non_ticket_files = [f for f in changed_files if not f.startswith(f"{tickets_dir}/")]
