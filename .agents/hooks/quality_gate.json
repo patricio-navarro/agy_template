@@ -2,11 +2,11 @@
   "schema_version": 1,
   "mode": "template_repo",
   "tracker": {
-    "id": "markdown",
-    "ticket_regex": "\\bTASK-[0-9]+\\b",
-    "branch_ticket_regex": "(?:^|[/_-])(TASK-[0-9]+)(?:[/_-]|$)",
-    "branch_convention": "feature/TASK-<id>-<short-slug> or fix/TASK-<id>-<short-slug>",
-    "pr_ticket_syntax": "Closes TASK-<id>",
+    "id": "github-issues",
+    "ticket_regex": "(#[0-9]+|\\bissue-[0-9]+\\b)",
+    "branch_ticket_regex": "(?:^|[/_-])((?:issue-)?[0-9]+)(?:[/_-]|$)",
+    "branch_convention": "feature/issue-<id>-<short-slug> or fix/issue-<id>-<short-slug>",
+    "pr_ticket_syntax": "Closes #<id>",
     "tickets_dir": "tickets",
     "params": {}
   },
